@@ -43,14 +43,17 @@ Stars: finish (1), with no contact (+1), within the move par (+1).
 | `generators.ts` | Random layout generators for each manoeuvre, scaled by difficulty and the player's car |
 | `challenges.ts` | Lesson progression, tutorial steps, tips, practice types |
 | `sceneBuilder.ts` | Turns a scenario into Three.js meshes and the target zone |
+| `batch.ts` | Merges static scenery into one mesh per material per grid cell, and shared materials |
 | `carMesh.ts` | Procedural EV-style car (handles a future glTF model must provide) |
 | `footprint.ts` | Shared body proportions and the matching collision footprint (body, wheels, mirrors) |
 | `coach.ts` | Reference-point coaching: moments (cue → action), per-car planning, timing verdicts, highlights |
-| `mirrors.ts` | Live door-mirror views |
+| `mirrors.ts` | Live door-mirror views (render targets composited into the main canvas) |
 | `guides.ts` | Projected wheel paths and turning centre |
 | `hud.ts`, `screens.ts` | In-game HUD, and the menu / briefing / pause / result screens |
 | `main.ts` | Game state machine, loop, collisions, scoring, cameras |
 
 Collisions use footprints that match the 3D model (body, four wheels with the front pair steering, and wing mirrors) for every car, tested with convex SAT. When a move would collide, the step is bisected so the car stops at the contact point. Kerbs collide with the tyres only, so the body can overhang a kerb as in a real car. Cones (`cones.ts`) are dynamic: the car shoves them using the contact-point velocity, hard hits topple them, and they slide, spin and bump into each other and the scenery. Each cone touched counts once as a contact.
 
-`window.__sim` exposes the vehicle, steering and `onAction` for debugging.
+`window.__sim` exposes the vehicle, steering, renderer, scene and `onAction` for debugging and profiling.
+
+Pushes to `main` deploy to GitHub Pages via `.github/workflows/pages.yml`.
