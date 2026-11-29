@@ -26,6 +26,7 @@ Stars: finish (1), with no contact (+1), within the move par (+1).
 | Mouse in circles (or slide left/right) | Turn the steering wheel. Circles: one mouse circle is one wheel turn. Slide: ~300 px to full lock. Switch on the home screen or pause menu |
 | W / ↑, S / ↓ | Drive forward / reverse (release to stop) |
 | Shift | Creep · Space brake |
+| Scroll, + / − (0 resets) | Zoom in / out |
 | C | Camera: Follow (heading-up), Overhead, North up, Chase, Driver view |
 | M | Toggle door mirrors |
 | V | Toggle cutaway (driver and sightlines) |

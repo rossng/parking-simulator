@@ -71,6 +71,7 @@ export class Hud {
     [
       ['H', 'show me how'],
       ['C', 'camera'],
+      ['+ −', 'zoom'],
       ['G', 'guides'],
       ['M', 'mirrors'],
       ['V', 'cutaway'],

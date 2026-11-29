@@ -322,6 +322,10 @@ addEventListener('keydown', (e) => {
   if (mode !== 'playing') return;
   if (e.code.startsWith('Arrow') || e.code === 'Space') e.preventDefault();
   keys.add(e.code);
+  // Zoom keys repeat while held.
+  const zoomStep = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1 }[e.code];
+  if (zoomStep) return setZoom(zoom * Math.pow(1.12, zoomStep));
+  if (e.code === 'Digit0' || e.code === 'Numpad0') return setZoom(1);
   if (e.repeat) return;
   switch (e.code) {
     case 'KeyC':
@@ -353,6 +357,16 @@ addEventListener('keydown', (e) => {
   }
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
+// Scroll (or pinch) to zoom; deltaY scales smoothly for both wheels and trackpads.
+addEventListener(
+  'wheel',
+  (e) => {
+    if (mode !== 'playing') return;
+    e.preventDefault();
+    setZoom(zoom * Math.exp(-Math.max(-100, Math.min(100, e.deltaY)) * 0.002)); // scroll up = closer
+  },
+  { passive: false },
+);
 addEventListener('blur', () => keys.clear());
 
 // --- Simulation helpers -----------------------------------------------------
@@ -424,6 +438,13 @@ let lookYaw = 0;
 let orbit = 0;
 let camYaw = 0;
 let lookAhead = 3;
+/** Camera zoom: > 1 is closer. Scales the camera distance, or narrows the driver's field of view. */
+let zoom = 1;
+function setZoom(z: number): void {
+  zoom = Math.max(0.4, Math.min(3, z));
+  if (Math.abs(zoom - 1) < 0.03) zoom = 1; // snap back to 100%
+  hud.toast(`Zoom ${Math.round(zoom * 100)}%`, 0.8);
+}
 
 function updateCamera(dt: number): void {
   car.interior.visible = cutawayOn; // hidden again below in driver view
@@ -502,13 +523,15 @@ function updateCamera(dt: number): void {
         car.group.updateMatrixWorld();
         camera.position.copy(car.group.localToWorld(car.eye.clone()));
         camera.lookAt(car.group.localToWorld(car.eye.clone().add(new THREE.Vector3(Math.cos(lookYaw), -0.12, -Math.sin(lookYaw)))));
-        camera.fov = 70;
+        camera.fov = Math.max(25, Math.min(100, 70 / zoom));
         camera.updateProjectionMatrix();
         snapCamera = true;
         return;
       }
     }
   }
+  // Zoom pulls the camera in towards (or out from) what it looks at; smoothed below.
+  if (mode !== 'menu') wantPos.sub(wantTarget).divideScalar(zoom).add(wantTarget);
   if (snapCamera) {
     camPos.copy(wantPos);
     camTarget.copy(wantTarget);
