@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { CarSpec, centreOffset } from './config';
 import { BODY_INSET, STYLE, cabin, mirrorX } from './footprint';
+import { standard } from './batch';
 
 /**
  * Procedural car in a friendly modern-EV style: soft rounded body, glass
@@ -32,6 +33,8 @@ const glassMat = new THREE.MeshStandardMaterial({ color: 0x26375e, roughness: 0.
 const headMat = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xf4fbff, emissiveIntensity: 0.9 });
 const trimMat = new THREE.MeshStandardMaterial({ color: 0x23253a, roughness: 0.6 });
 const stripeMat = new THREE.MeshStandardMaterial({ color: 0xd7ff3a, roughness: 0.5 });
+const brakeMat = new THREE.MeshStandardMaterial({ color: 0x7a0f1a, emissive: 0xff2d4a, emissiveIntensity: 0.25 });
+const reverseMat = new THREE.MeshStandardMaterial({ color: 0x6d1424, emissive: 0xffffff, emissiveIntensity: 0 });
 const arrowMat = new THREE.MeshBasicMaterial({ color: 0xd7ff3a, transparent: true, opacity: 0.95, depthWrite: false });
 
 export interface CarStyle {
@@ -39,13 +42,15 @@ export interface CarStyle {
   hub?: number;
 }
 
-export function buildCar(spec: CarSpec, color: number, opts: { arrows?: boolean; style?: CarStyle; cutaway?: boolean } = {}): CarMesh {
+/** `player`: the driven car, with wheel arrows, cutaway cabin and its own light materials. */
+export function buildCar(spec: CarSpec, color: number, opts: { player?: boolean; style?: CarStyle } = {}): CarMesh {
+  const player = !!opts.player;
   const group = new THREE.Group();
   const cx = centreOffset(spec);
   const clearance = spec.body === 'suv' ? 0.26 : 0.18;
-  const bodyMat = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.1 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: opts.style?.roof ?? 0xf6f3ec, roughness: 0.4 });
-  const hubMat = new THREE.MeshStandardMaterial({ color: opts.style?.hub ?? 0xf6f3ec, roughness: 0.35, metalness: 0.2 });
+  const bodyMat = standard(color, 0.38, 0.1);
+  const roofMat = standard(opts.style?.roof ?? 0xf6f3ec, 0.4);
+  const hubMat = standard(opts.style?.hub ?? 0xf6f3ec, 0.35, 0.2);
   const front = cx + spec.length / 2;
   const rear = cx - spec.length / 2;
   const L = spec.length;
@@ -73,7 +78,7 @@ export function buildCar(spec: CarSpec, color: number, opts: { arrows?: boolean;
   const cab = cabin(spec);
   const belt = cab.belt;
   // Player car gets its own glass so it can turn see-through.
-  const gMat = opts.cutaway ? glassMat.clone() : glassMat;
+  const gMat = player ? glassMat.clone() : glassMat;
   const bodyDepth = spec.width - BODY_INSET; // narrower than the track so the wheels sit proud at the corners
 
   // Lower body: rounded nose and tail.
@@ -141,8 +146,8 @@ export function buildCar(spec: CarSpec, color: number, opts: { arrows?: boolean;
 
   // Lights.
   const barY = belt - 0.12;
-  const brakeLight = new THREE.MeshStandardMaterial({ color: 0x7a0f1a, emissive: 0xff2d4a, emissiveIntensity: 0.25 });
-  const reverseLight = new THREE.MeshStandardMaterial({ color: 0x6d1424, emissive: 0xffffff, emissiveIntensity: 0 });
+  const brakeLight = player ? brakeMat.clone() : brakeMat;
+  const reverseLight = player ? reverseMat.clone() : reverseMat;
   const bar = (x: number, w: number, mat: THREE.Material, z = 0, h = 0.06, y = barY) => {
     const m = new THREE.Mesh(new THREE.BoxGeometry(0.05, h, w), mat);
     m.position.set(x, y, z);
@@ -199,7 +204,7 @@ export function buildCar(spec: CarSpec, color: number, opts: { arrows?: boolean;
   const frontLeft = makeWheel(spec.wheelbase, -spec.track / 2);
   const frontRight = makeWheel(spec.wheelbase, spec.track / 2);
 
-  if (opts.arrows) {
+  if (player) {
     // Flat arrows on the ground showing exactly where each front wheel points.
     const shape = new THREE.Shape();
     const w = 0.06;
@@ -222,11 +227,12 @@ export function buildCar(spec: CarSpec, color: number, opts: { arrows?: boolean;
   }
 
   const eye = new THREE.Vector3(...cab.eye);
-  const interior = buildInterior(spec, cab);
+  // Parked cars are never seen in cutaway, so they get no interior.
+  const interior = player ? buildInterior(spec, cab) : new THREE.Group();
   interior.visible = false;
   group.add(interior);
   const setCutaway = (on: boolean) => {
-    if (!opts.cutaway) return;
+    if (!player) return;
     gMat.transparent = on;
     gMat.opacity = on ? 0.2 : 1;
     gMat.depthWrite = !on;

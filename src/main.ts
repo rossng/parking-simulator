@@ -34,6 +34,8 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// Shadows are drawn once per frame, not again for each mirror view.
+renderer.shadowMap.autoUpdate = false;
 app.append(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -57,7 +59,7 @@ let mode: Mode = 'menu';
 
 let spec: CarSpec = CAR_PRESETS.find((p) => p.id === savedVehicle()) ?? DEFAULT_CAR;
 const vehicle = new Vehicle(spec);
-let car: CarMesh = buildCar(spec, spec.color, { arrows: true, cutaway: true });
+let car: CarMesh = buildCar(spec, spec.color, { player: true });
 scene.add(car.group);
 const steering = new SteeringInput(lockDeg(spec), renderer.domElement);
 steering.mode = savedSteerMode();
@@ -119,7 +121,7 @@ document.body.append(uiRoot);
 const hud = new Hud(uiRoot);
 hud.setSpec(spec);
 const screens = new Screens(uiRoot, onAction);
-const mirrors = new MirrorViews(hud.root);
+const mirrors = new MirrorViews(hud.root, renderer);
 screens.linear = steering.mode === 'linear';
 
 function setSpec(next: CarSpec): void {
@@ -127,7 +129,7 @@ function setSpec(next: CarSpec): void {
   vehicle.spec = next;
   steering.lockDeg = lockDeg(next);
   scene.remove(car.group);
-  car = buildCar(next, next.color, { arrows: true, cutaway: true });
+  car = buildCar(next, next.color, { player: true });
   car.setCutaway(cutawayOn);
   scene.add(car.group);
   hud.setSpec(next);
@@ -657,6 +659,7 @@ function frame(now: number): void {
     );
   }
 
+  renderer.shadowMap.needsUpdate = true;
   renderer.render(scene, camera);
   if (playing && mirrorsOn) {
     // Coaching beams are for the top-down view, not the real mirror image.
@@ -672,4 +675,4 @@ toMenu();
 requestAnimationFrame(frame);
 
 // Exposed for debugging / automated testing in the console.
-Object.assign(window, { __sim: { vehicle, steering, onAction, get mode() { return mode; }, get scenario() { return scenario; }, get cones() { return cones; }, get coach() { return coach; }, finish } });
+Object.assign(window, { __sim: { vehicle, steering, onAction, renderer, scene, mirrors, get mode() { return mode; }, get scenario() { return scenario; }, get cones() { return cones; }, get coach() { return coach; }, finish } });
