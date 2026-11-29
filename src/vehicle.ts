@@ -44,25 +44,6 @@ export function bodyOBB(p: Pose, spec: CarSpec): OBB {
   };
 }
 
-/** Tyre footprints, used for kerb contact (the body may overhang a kerb, the wheels may not). */
-export function wheelOBBs(p: Pose, spec: CarSpec): OBB[] {
-  const c = Math.cos(p.heading);
-  const s = Math.sin(p.heading);
-  const t = spec.track / 2;
-  return [
-    [0, t],
-    [0, -t],
-    [spec.wheelbase, t],
-    [spec.wheelbase, -t],
-  ].map(([f, l]) => ({
-    cx: p.x + c * f - s * l,
-    cy: p.y + s * f + c * l,
-    hx: spec.wheelRadius * 0.8,
-    hy: spec.wheelWidth / 2,
-    angle: p.heading,
-  }));
-}
-
 function approach(v: number, target: number, step: number): number {
   if (v < target) return Math.min(v + step, target);
   if (v > target) return Math.max(v - step, target);
