@@ -102,17 +102,9 @@ function buildSolids(s: Scenario): Solid[] {
 }
 let guidesOn = true;
 
-// Per-attempt stats.
-let stepIndex = 0;
-let stepFwd = 0;
-let stepRev = 0;
-let moves = 0;
-let lastMoveDir = 0;
-let contacts = 0;
-let contactTimer = 0;
-let holdTime = 0;
-let elapsed = 0;
-let moveRun = 0;
+/** Per-attempt counters, reset by load(). */
+const newRun = () => ({ step: 0, stepFwd: 0, stepRev: 0, moves: 0, lastMoveDir: 0, moveRun: 0, contacts: 0, contactTimer: 0, hold: 0, elapsed: 0 });
+let run = newRun();
 const HOLD_SECONDS = 1.0;
 
 const uiRoot = document.createElement('div');
@@ -182,14 +174,7 @@ function load(c: Challenge, newSeed = true): void {
   vehicle.gear = 'D';
   steering.centre();
   guidesOn = attempt.guides !== 'off';
-  stepIndex = 0;
-  stepFwd = stepRev = 0;
-  moves = 0;
-  lastMoveDir = 0;
-  contacts = 0;
-  contactTimer = 0;
-  holdTime = 0;
-  elapsed = 0;
+  run = newRun();
   snapCamera = true;
 
   const steps = attempt.steps;
@@ -201,9 +186,9 @@ function load(c: Challenge, newSeed = true): void {
 
 function setStepObjective(): void {
   const steps = attempt.steps!;
-  const st = steps[stepIndex];
+  const st = steps[run.step];
   const text = steering.mode === 'linear' && st.textLinear ? st.textLinear : st.text;
-  hud.setObjective(chapterOf(challenge), text, { index: stepIndex, count: steps.length });
+  hud.setObjective(chapterOf(challenge), text, { index: run.step, count: steps.length });
 }
 
 function brief(): void {
@@ -294,7 +279,7 @@ function onAction(a: Action): void {
       screens.linear = steering.mode === 'linear';
       if (mode === 'menu') showMenu(menuView);
       else if (mode === 'paused') screens.pause(!attempt.steps && challenge.id !== 'free');
-      if (attempt.steps && stepIndex < attempt.steps.length) setStepObjective();
+      if (attempt.steps && run.step < attempt.steps.length) setStepObjective();
       break;
   }
 }
@@ -314,15 +299,15 @@ function finish(): void {
   if (document.pointerLockElement) document.exitPointerLock();
   const tutorial = !!attempt.steps;
   let stars = 3;
-  if (contacts > 0) stars--;
-  if (moves > scenario.par) stars--;
+  if (run.contacts > 0) stars--;
+  if (run.moves > scenario.par) stars--;
   stars = Math.max(1, stars);
   const isChallenge = ALL_CHALLENGES.includes(challenge);
   const improved = isChallenge ? recordStars(challenge.id, tutorial ? 3 : stars) : false;
   const hasNext = isChallenge && ALL_CHALLENGES.indexOf(challenge) < ALL_CHALLENGES.length - 1;
   hud.setVisible(false);
   coach?.finish();
-  screens.result({ stars, moves, par: scenario.par, contacts, seconds: elapsed, improved, tutorial, hasNext, moments: coach?.results });
+  screens.result({ stars, moves: run.moves, par: scenario.par, contacts: run.contacts, seconds: run.elapsed, improved, tutorial, hasNext, moments: coach?.results });
 }
 
 // --- Keyboard ---------------------------------------------------------------
@@ -404,7 +389,7 @@ function targetState(): 0 | 1 | 2 {
 
 /** Whether the target zone is currently part of the task (tutorial shows it only at the last step). */
 function targetActive(): boolean {
-  return !!scenario.target && (!attempt.steps || stepIndex === attempt.steps.length - 1);
+  return !!scenario.target && (!attempt.steps || run.step === attempt.steps.length - 1);
 }
 
 /** Screen-space bounding box of an OBB on the ground. */
@@ -548,6 +533,7 @@ resize();
 
 // --- Main loop --------------------------------------------------------------
 let last = performance.now();
+let lastLayout = 0;
 function frame(now: number): void {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
@@ -555,32 +541,32 @@ function frame(now: number): void {
 
   let throttle = 0;
   if (playing) {
-    elapsed += dt;
+    run.elapsed += dt;
     vehicle.wheelDeg = steering.wheelDeg;
     throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
     const before = vehicle.distance;
     const prevPose = vehicle.pose;
     const hit = vehicle.update(dt, { throttle, creep: keys.has('ShiftLeft') || keys.has('ShiftRight'), brake: keys.has('Space') }, blocked);
     const ds = vehicle.distance - before;
-    if (ds > 0) stepFwd += ds;
-    else stepRev -= ds;
+    if (ds > 0) run.stepFwd += ds;
+    else run.stepRev -= ds;
     // A "move" is a run in one direction; count it once it has gone 15 cm.
     const dir = Math.sign(vehicle.speed);
-    if (dir !== 0 && dir !== lastMoveDir && Math.abs(ds) > 0) {
-      moveRun += Math.abs(ds);
-      if (moveRun > 0.15) {
-        moves++;
-        lastMoveDir = dir;
-        moveRun = 0;
+    if (dir !== 0 && dir !== run.lastMoveDir && Math.abs(ds) > 0) {
+      run.moveRun += Math.abs(ds);
+      if (run.moveRun > 0.15) {
+        run.moves++;
+        run.lastMoveDir = dir;
+        run.moveRun = 0;
       }
-    } else moveRun = 0;
+    } else run.moveRun = 0;
     // Cones: map a point on the car body now back to where it was last step.
-    const now = vehicle.pose;
-    const knocked = cones!.update(dt, carBodyOBB(now, spec), (x, y) => {
-      const dx = x - now.x;
-      const dy = y - now.y;
-      const c = Math.cos(now.heading);
-      const s = Math.sin(now.heading);
+    const pose = vehicle.pose;
+    const knocked = cones!.update(dt, carBodyOBB(pose, spec), (x, y) => {
+      const dx = x - pose.x;
+      const dy = y - pose.y;
+      const c = Math.cos(pose.heading);
+      const s = Math.sin(pose.heading);
       const f = c * dx + s * dy;
       const l = -s * dx + c * dy;
       const pc = Math.cos(prevPose.heading);
@@ -588,12 +574,12 @@ function frame(now: number): void {
       return [prevPose.x + pc * f - ps * l, prevPose.y + ps * f + pc * l];
     });
     if (knocked > 0) {
-      contacts += knocked;
-      contactTimer = 0.7;
+      run.contacts += knocked;
+      run.contactTimer = 0.7;
     } else if (hit) {
-      if (contactTimer <= 0) contacts++;
-      contactTimer = 0.7;
-    } else contactTimer -= dt;
+      if (run.contactTimer <= 0) run.contacts++;
+      run.contactTimer = 0.7;
+    } else run.contactTimer -= dt;
   } else {
     vehicle.speed = 0;
   }
@@ -602,22 +588,22 @@ function frame(now: number): void {
   const ts = targetState();
   const stopped = vehicle.speed === 0 && throttle === 0;
   const steps = attempt.steps;
-  const needsTarget = !steps || stepIndex === steps.length - 1;
-  if (playing && scenario.target && needsTarget && ts === 2 && stopped) holdTime += dt;
-  else holdTime = 0;
-  const parked = holdTime >= HOLD_SECONDS;
+  const active = targetActive();
+  if (playing && active && ts === 2 && stopped) run.hold += dt;
+  else run.hold = 0;
+  const parked = run.hold >= HOLD_SECONDS;
 
   if (playing && steps) {
-    const ctx: StepContext = { wheelDeg: vehicle.wheelDeg, lockDeg: lockDeg(spec), fwd: stepFwd, rev: stepRev, parked };
-    if (steps[stepIndex].done(ctx)) {
-      stepIndex++;
-      stepFwd = stepRev = 0;
-      if (stepIndex >= steps.length) finish();
+    const ctx: StepContext = { wheelDeg: vehicle.wheelDeg, lockDeg: lockDeg(spec), fwd: run.stepFwd, rev: run.stepRev, parked };
+    if (steps[run.step].done(ctx)) {
+      run.step++;
+      run.stepFwd = run.stepRev = 0;
+      if (run.step >= steps.length) finish();
       else setStepObjective();
     }
   } else if (playing && parked) finish();
 
-  built?.target?.setState(ts, Math.min(1, holdTime / HOLD_SECONDS), !steps || stepIndex === steps.length - 1 || mode === 'result');
+  built?.target?.setState(ts, Math.min(1, run.hold / HOLD_SECONDS), active || mode === 'result');
 
   // Sync the player car.
   const { left, right } = vehicle.wheelAngles();
@@ -629,13 +615,17 @@ function frame(now: number): void {
   car.reverseLight.emissiveIntensity = vehicle.gear === 'R' ? 1.2 : 0;
   car.brakeLight.emissiveIntensity = throttle === 0 || keys.has('Space') ? 1.0 : 0.15;
   car.group.visible = mode !== 'menu' || menuView === 'garage';
-  for (const p of [car.frontLeft, car.frontRight]) p.children[1] && (p.children[1].visible = guidesOn);
-
-  guides.mode = guidesOn && mode !== 'menu' ? 1 : 0;
-  if (mode === 'menu') for (const p of [car.frontLeft, car.frontRight]) p.children[1] && (p.children[1].visible = false);
+  const showGuides = guidesOn && mode !== 'menu';
+  for (const p of [car.frontLeft, car.frontRight]) if (p.children[1]) p.children[1].visible = showGuides;
+  guides.mode = showGuides ? 1 : 0;
   guides.update(vehicle.pose, vehicle.steerAngle, vehicle.gear === 'D' ? 1 : -1, spec);
   updateCamera(dt);
-  if (playing) updateOcclusion();
+  // Layout reads (getBoundingClientRect) force style recalcs, so only ~10 times a second.
+  if (playing && now - lastLayout > 100) {
+    lastLayout = now;
+    updateOcclusion();
+    hud.layout();
+  }
 
   if (playing && coach) hud.setCoach(coach.update(dt, vehicle.pose, vehicle.wheelDeg, vehicle.speed, throttle));
   mirrors.setVisible(playing && mirrorsOn);
@@ -652,8 +642,8 @@ function frame(now: number): void {
         rightRad: right,
         gear: vehicle.gear,
         moving: vehicle.speed !== 0,
-        hold: Math.min(1, holdTime / HOLD_SECONDS),
-        contact: contactTimer > 0,
+        hold: Math.min(1, run.hold / HOLD_SECONDS),
+        contact: run.contactTimer > 0,
       },
       dt,
     );

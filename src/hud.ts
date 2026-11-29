@@ -207,15 +207,17 @@ export class Hud {
     this.root.style.display = v ? '' : 'none';
   }
 
+  /** Layout-dependent tweaks; reads layout, so called at a low rate. */
+  layout(): void {
+    // On narrower screens the coach card sits just below the (possibly wrapped) objective pill.
+    if (this.coach.style.display === 'none') return;
+    const top = innerWidth <= 1180 ? `${Math.round(this.objective.getBoundingClientRect().bottom + 10)}px` : '';
+    if (this.coach.style.top !== top) this.coach.style.top = top;
+  }
+
   update(s: HudState, dt: number): void {
     this.toastTimer -= dt;
     this.verdictTimer -= dt;
-    // On narrower screens the coach card sits just below the (possibly wrapped) objective pill.
-    if (this.coach.style.display !== 'none') {
-      const narrow = innerWidth <= 1180;
-      const top = narrow ? `${Math.round(this.objective.getBoundingClientRect().bottom + 10)}px` : '';
-      if (this.coach.style.top !== top) this.coach.style.top = top;
-    }
     if (this.verdictTimer <= 0) this.verdictEl.classList.remove('on');
     if (this.toastTimer <= 0) this.toastEl.classList.remove('on');
     this.contact.classList.toggle('on', s.contact);

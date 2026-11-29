@@ -1,63 +1,39 @@
-/** Best star rating per challenge, kept in this browser only. */
-const KEY = 'parking-sim-progress-v1';
-
-type Progress = Record<string, number>;
-
-function load(): Progress {
+/** Settings and best star ratings, kept in this browser only (storage may be unavailable). */
+function get(key: string): string | null {
   try {
-    return JSON.parse(localStorage.getItem(KEY) ?? '{}') as Progress;
-  } catch {
-    return {};
-  }
-}
-
-let cache = load();
-
-export function bestStars(id: string): number {
-  return cache[id] ?? 0;
-}
-
-export function recordStars(id: string, stars: number): boolean {
-  const improved = stars > bestStars(id);
-  if (improved) {
-    cache = { ...cache, [id]: stars };
-    try {
-      localStorage.setItem(KEY, JSON.stringify(cache));
-    } catch {
-      /* storage unavailable: progress lasts for this session only */
-    }
-  }
-  return improved;
-}
-
-const VEHICLE_KEY = 'parking-sim-vehicle';
-export function savedVehicle(): string | null {
-  try {
-    return localStorage.getItem(VEHICLE_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
-export function saveVehicle(id: string): void {
+
+function set(key: string, value: string): void {
   try {
-    localStorage.setItem(VEHICLE_KEY, id);
+    localStorage.setItem(key, value);
   } catch {
-    /* ignore */
+    /* storage unavailable: lasts for this session only */
   }
 }
 
-const STEER_KEY = 'parking-sim-steer-mode';
-export function savedSteerMode(): 'circular' | 'linear' {
+const PROGRESS = 'parking-sim-progress-v1';
+let stars: Record<string, number> = (() => {
   try {
-    return localStorage.getItem(STEER_KEY) === 'linear' ? 'linear' : 'circular';
+    return JSON.parse(get(PROGRESS) ?? '{}');
   } catch {
-    return 'circular';
+    return {};
   }
+})();
+
+export const bestStars = (id: string): number => stars[id] ?? 0;
+
+export function recordStars(id: string, n: number): boolean {
+  if (n <= bestStars(id)) return false;
+  stars = { ...stars, [id]: n };
+  set(PROGRESS, JSON.stringify(stars));
+  return true;
 }
-export function saveSteerMode(m: 'circular' | 'linear'): void {
-  try {
-    localStorage.setItem(STEER_KEY, m);
-  } catch {
-    /* ignore */
-  }
-}
+
+export const savedVehicle = () => get('parking-sim-vehicle');
+export const saveVehicle = (id: string) => set('parking-sim-vehicle', id);
+export const savedSteerMode = (): 'circular' | 'linear' => (get('parking-sim-steer-mode') === 'linear' ? 'linear' : 'circular');
+export const saveSteerMode = (m: 'circular' | 'linear') => set('parking-sim-steer-mode', m);

@@ -226,6 +226,7 @@ export class DemoPlayer {
   private caption: HTMLDivElement;
   private ctx: CanvasRenderingContext2D;
   private raf = 0;
+  private observer: IntersectionObserver;
   private t0 = performance.now();
   private data: ReturnType<typeof build>;
   private bounds = { x0: 0, y0: 0, x1: 1, y1: 1 };
@@ -240,10 +241,16 @@ export class DemoPlayer {
     this.el.append(this.canvas, this.caption);
     this.ctx = this.canvas.getContext('2d')!;
     this.computeBounds();
-    this.raf = requestAnimationFrame(this.frame);
+    // Only animate while actually on screen (hidden panels cost nothing).
+    this.observer = new IntersectionObserver(([e]) => {
+      cancelAnimationFrame(this.raf);
+      if (e.isIntersecting) this.raf = requestAnimationFrame(this.frame);
+    });
+    this.observer.observe(this.el);
   }
 
   stop(): void {
+    this.observer.disconnect();
     cancelAnimationFrame(this.raf);
   }
 
@@ -270,10 +277,6 @@ export class DemoPlayer {
   }
 
   private frame = (now: number): void => {
-    if (!this.el.isConnected) {
-      this.raf = requestAnimationFrame(this.frame);
-      return;
-    }
     const dpr = Math.min(devicePixelRatio, 2);
     const w = this.canvas.clientWidth;
     const h = this.canvas.clientHeight;
