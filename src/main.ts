@@ -20,6 +20,7 @@ import { Coach, makeCoach } from './coach';
 import { MirrorViews } from './mirrors';
 import { Guides } from './guides';
 import { Hud } from './hud';
+import { controls, say } from './controls';
 import { bestStars, recordStars, savedSteerMode, saveSteerMode, savedVehicle, saveVehicle } from './progress';
 import { Scenario, mulberry32, randomSeed } from './scenario';
 import { BuiltScene, buildScene, toThree } from './sceneBuilder';
@@ -110,11 +111,30 @@ const HOLD_SECONDS = 1.0;
 const uiRoot = document.createElement('div');
 uiRoot.id = 'ui';
 document.body.append(uiRoot);
-const hud = new Hud(uiRoot);
+const hud = new Hud(uiRoot, (code) => command(code));
 hud.setSpec(spec);
+steering.bindTouchWheel(hud.wheelEl);
 const screens = new Screens(uiRoot, onAction);
 const mirrors = new MirrorViews(hud.root, renderer);
-screens.linear = steering.mode === 'linear';
+controls.linear = steering.mode === 'linear';
+
+/** Match the HUD and wording to the control scheme (menus pick it up when next drawn). */
+function applyControls(): void {
+  hud.setTouch(controls.touch);
+  mirrors.invalidate();
+  if (attempt.steps && run.step < attempt.steps.length) setStepObjective();
+}
+// Switch scheme live with whatever the player touches the screen with.
+addEventListener(
+  'pointerdown',
+  (e) => {
+    const touch = e.pointerType !== 'mouse';
+    if (touch === controls.touch) return;
+    controls.touch = touch;
+    applyControls();
+  },
+  true,
+);
 
 function setSpec(next: CarSpec): void {
   spec = next;
@@ -187,8 +207,7 @@ function load(c: Challenge, newSeed = true): void {
 function setStepObjective(): void {
   const steps = attempt.steps!;
   const st = steps[run.step];
-  const text = steering.mode === 'linear' && st.textLinear ? st.textLinear : st.text;
-  hud.setObjective(chapterOf(challenge), text, { index: run.step, count: steps.length });
+  hud.setObjective(chapterOf(challenge), say(st.text), { index: run.step, count: steps.length });
 }
 
 function brief(): void {
@@ -198,7 +217,7 @@ function brief(): void {
 }
 
 function play(): void {
-  steering.requestLock();
+  if (!controls.touch) steering.requestLock();
   mode = 'playing';
   screens.hide();
   hud.setVisible(true);
@@ -276,7 +295,7 @@ function onAction(a: Action): void {
     case 'steerMode':
       steering.mode = steering.mode === 'linear' ? 'circular' : 'linear';
       saveSteerMode(steering.mode);
-      screens.linear = steering.mode === 'linear';
+      controls.linear = steering.mode === 'linear';
       if (mode === 'menu') showMenu(menuView);
       else if (mode === 'paused') screens.pause(!attempt.steps && challenge.id !== 'free');
       if (attempt.steps && run.step < attempt.steps.length) setStepObjective();
@@ -284,15 +303,42 @@ function onAction(a: Action): void {
   }
 }
 
+function pause(): void {
+  if (mode !== 'playing') return;
+  mode = 'paused';
+  if (document.pointerLockElement) document.exitPointerLock();
+  screens.pause(!attempt.steps && challenge.id !== 'free');
+}
 document.addEventListener('pointerlockchange', () => {
-  if (!document.pointerLockElement && mode === 'playing') {
-    mode = 'paused';
-    screens.pause(!attempt.steps && challenge.id !== 'free');
-  }
+  if (!document.pointerLockElement) pause();
 });
 renderer.domElement.addEventListener('click', () => {
-  if (mode === 'playing' && !steering.locked) steering.requestLock();
+  if (mode === 'playing' && !controls.touch && !steering.locked) steering.requestLock();
 });
+
+// Pinch the scene to zoom (touch).
+const pinch = new Map<number, [number, number]>();
+let pinchFrom = 0;
+let zoomFrom = 1;
+const pinchDist = () => {
+  const [a, b] = [...pinch.values()];
+  return Math.hypot(a[0] - b[0], a[1] - b[1]);
+};
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse') return;
+  pinch.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch.size === 2) [pinchFrom, zoomFrom] = [pinchDist(), zoom];
+});
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!pinch.has(e.pointerId)) return;
+  pinch.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pinch.size === 2 && pinchFrom > 0 && mode === 'playing') setZoom((zoomFrom * pinchDist()) / pinchFrom);
+});
+for (const ev of ['pointerup', 'pointercancel'] as const)
+  renderer.domElement.addEventListener(ev, (e) => {
+    pinch.delete(e.pointerId);
+    pinchFrom = 0;
+  });
 
 function finish(): void {
   mode = 'result';
@@ -326,8 +372,16 @@ addEventListener('keydown', (e) => {
   const zoomStep = { Equal: 1, NumpadAdd: 1, Minus: -1, NumpadSubtract: -1 }[e.code];
   if (zoomStep) return setZoom(zoom * Math.pow(1.12, zoomStep));
   if (e.code === 'Digit0' || e.code === 'Numpad0') return setZoom(1);
-  if (e.repeat) return;
-  switch (e.code) {
+  if (!e.repeat) command(e.code);
+});
+
+/** Game commands, from the keyboard or the touch toolbar. */
+function command(code: string): void {
+  if (mode !== 'playing') return;
+  switch (code) {
+    case 'Escape':
+      pause();
+      break;
     case 'KeyC':
       camMode = (camMode + 1) % CAMERAS.length;
       snapCamera = true;
@@ -355,7 +409,7 @@ addEventListener('keydown', (e) => {
       else hud.toast('Nothing to show for this one');
       break;
   }
-});
+}
 addEventListener('keyup', (e) => keys.delete(e.code));
 // Scroll (or pinch) to zoom; deltaY scales smoothly for both wheels and trackpads.
 addEventListener(
@@ -466,7 +520,8 @@ function updateCamera(dt: number): void {
   else if (mode !== 'menu' && CAMERAS[camMode] !== 'Driver view') {
     // The bottom steering panel is taller than the top objective pill, so
     // centre the picture in the clear space between them.
-    camera.setViewOffset(innerWidth, innerHeight, 0, Math.min(70, innerHeight * 0.07), innerWidth, innerHeight);
+    const shift = (hud.insets.bottom - hud.insets.top) / 2;
+    camera.setViewOffset(innerWidth, innerHeight, 0, Math.max(0, Math.min(shift, innerHeight * 0.2)), innerWidth, innerHeight);
   } else camera.clearViewOffset();
 
   if (garage) {
@@ -502,6 +557,9 @@ function updateCamera(dt: number): void {
         }
         // Closer in cutaway so you can see the driver and their sightlines.
         if (cutawayOn) height *= 0.72;
+        // Pull back a little when HUD panels leave only a short strip of scene (portrait phones).
+        const clear = Math.max(120, innerHeight - hud.insets.top - hud.insets.bottom);
+        height *= Math.max(1, Math.min(1.35, innerHeight / clear / 1.6));
         wantTarget.copy(focus);
         wantPos.copy(focus).addScaledVector(yawFwd, -9 * (height / 20)).add(new THREE.Vector3(0, height, 0));
         break;
@@ -566,7 +624,7 @@ function frame(now: number): void {
   if (playing) {
     run.elapsed += dt;
     vehicle.wheelDeg = steering.wheelDeg;
-    throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    throttle = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0) - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0) || hud.pedal;
     const before = vehicle.distance;
     const prevPose = vehicle.pose;
     const hit = vehicle.update(dt, { throttle, creep: keys.has('ShiftLeft') || keys.has('ShiftRight'), brake: keys.has('Space') }, blocked);
@@ -654,7 +712,7 @@ function frame(now: number): void {
   mirrors.setVisible(playing && mirrorsOn);
 
   if (playing) {
-    if (!steering.locked) hud.toast('Click to grab the wheel', 0.1);
+    if (!steering.locked && !controls.touch) hud.toast('Click to grab the wheel', 0.1);
     hud.update(
       {
         wheelDeg: vehicle.wheelDeg,
@@ -684,6 +742,7 @@ function frame(now: number): void {
   requestAnimationFrame(frame);
 }
 
+applyControls();
 toMenu();
 requestAnimationFrame(frame);
 

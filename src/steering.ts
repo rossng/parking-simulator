@@ -1,3 +1,5 @@
+import { capture } from './controls';
+
 /**
  * Circular-mouse steering wheel.
  *
@@ -18,6 +20,9 @@ export const HAND_DEADZONE = 25;
 export const LINEAR_DEG_PER_PX = 1.6;
 
 export type SteerMode = 'circular' | 'linear';
+
+/** Touch: no grip within this fraction of the wheel's radius (angles are noisy near the hub). */
+const TOUCH_DEADZONE = 0.22;
 
 export class SteeringInput {
   /** Steering-wheel angle, degrees, + = clockwise. */
@@ -73,7 +78,7 @@ export class SteeringInput {
 
   move(dx: number, dy: number): void {
     if (this._mode === 'linear') {
-      this.wheelDeg = Math.max(-this.lockDeg, Math.min(this.lockDeg, this.wheelDeg + dx * LINEAR_DEG_PER_PX));
+      this.turn(dx * LINEAR_DEG_PER_PX);
       this.placeHandOnMarker();
       return;
     }
@@ -94,9 +99,64 @@ export class SteeringInput {
       let d = a - this.prevAngle;
       if (d > Math.PI) d -= 2 * Math.PI;
       if (d < -Math.PI) d += 2 * Math.PI;
-      this.wheelDeg = Math.max(-this.lockDeg, Math.min(this.lockDeg, this.wheelDeg + (d * 180) / Math.PI));
+      this.turn((d * 180) / Math.PI);
     }
     this.prevAngle = a;
+  }
+
+  private turn(deg: number): void {
+    this.wheelDeg = Math.max(-this.lockDeg, Math.min(this.lockDeg, this.wheelDeg + deg));
+  }
+
+  /** Fingers currently on the touch wheel. */
+  grips = 0;
+
+  /**
+   * Touch: the on-screen wheel turns under your fingers. Each finger's change
+   * in angle around the wheel centre turns it by the same angle (a full
+   * circle is a full turn, like circling the mouse), so it builds the same
+   * hand-over-hand feel as a real wheel. With two fingers on the rim each
+   * contributes half. At lock the wheel stops and fingers slip round. In
+   * slide mode, dragging across the wheel's width is roughly full lock.
+   */
+  bindTouchWheel(el: Element): void {
+    const grips = new Map<number, { a: number | null; x: number }>();
+    let rect = el.getBoundingClientRect();
+    const angle = (e: PointerEvent): number | null => {
+      const dx = e.clientX - (rect.left + rect.width / 2);
+      const dy = e.clientY - (rect.top + rect.height / 2);
+      return Math.hypot(dx, dy) < (TOUCH_DEADZONE * rect.width) / 2 ? null : Math.atan2(dy, dx);
+    };
+    el.addEventListener('pointerdown', (ev) => {
+      const e = ev as PointerEvent;
+      if (e.pointerType === 'mouse' && this.locked) return;
+      e.preventDefault();
+      capture(el, e.pointerId);
+      if (!grips.size) rect = el.getBoundingClientRect();
+      grips.set(e.pointerId, { a: angle(e), x: e.clientX });
+      this.grips = grips.size;
+    });
+    el.addEventListener('pointermove', (ev) => {
+      const e = ev as PointerEvent;
+      const g = grips.get(e.pointerId);
+      if (!g) return;
+      const a = angle(e);
+      if (this._mode === 'linear') this.turn(((e.clientX - g.x) * this.lockDeg) / rect.width / grips.size);
+      else if (a !== null && g.a !== null) {
+        let d = a - g.a;
+        if (d > Math.PI) d -= 2 * Math.PI;
+        if (d < -Math.PI) d += 2 * Math.PI;
+        this.turn((d * 180) / Math.PI / grips.size);
+      }
+      g.a = a;
+      g.x = e.clientX;
+    });
+    const release = (ev: Event) => {
+      grips.delete((ev as PointerEvent).pointerId);
+      this.grips = grips.size;
+    };
+    el.addEventListener('pointerup', release);
+    el.addEventListener('pointercancel', release);
   }
 
   centre(): void {

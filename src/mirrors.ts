@@ -41,7 +41,8 @@ export class MirrorViews {
   private views: View[] = [];
   private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), compositeMat);
   private quadCam = new THREE.Camera();
-  visible = false;
+  /** Starts true so the constructor's setVisible(false) actually hides the frames. */
+  visible = true;
 
   constructor(
     parent: HTMLElement,
@@ -60,8 +61,13 @@ export class MirrorViews {
       this.views.push({ el, side, camera: new THREE.PerspectiveCamera(32, 1.7, 0.05, 150), rt });
     }
     this.quad.frustumCulled = false;
-    addEventListener('resize', () => this.views.forEach((v) => (v.rect = undefined)));
+    addEventListener('resize', () => this.invalidate());
     this.setVisible(false);
+  }
+
+  /** Re-measure the frames (call after a layout change). */
+  invalidate(): void {
+    for (const m of this.views) m.rect = undefined;
   }
 
   setVisible(v: boolean): void {

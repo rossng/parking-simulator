@@ -2,6 +2,7 @@ import { Generator, bay, boxDrive, carPark, orient, parallel, sidestep, tutorial
 import { Rng, pick } from './scenario';
 import type { DemoId } from './demos';
 import type { CoachMode } from './coach';
+import type { Text } from './controls';
 
 /** Live values that tutorial steps can check. */
 export interface StepContext {
@@ -14,9 +15,7 @@ export interface StepContext {
 }
 
 export interface Step {
-  text: string;
-  /** Alternative wording for linear (slide left/right) steering. */
-  textLinear?: string;
+  text: Text;
   done: (c: StepContext) => boolean;
 }
 
@@ -28,8 +27,7 @@ export interface Challenge {
   /** One-line objective shown in the HUD. */
   objective: string;
   /** Short briefing paragraph. */
-  brief: string;
-  briefLinear?: string;
+  brief: Text;
   /** Animated demo shown on the briefing and with H in game. */
   demo?: DemoId;
   /** Reference-point coaching, where the layout supports it. */
@@ -50,13 +48,21 @@ export interface Chapter {
 
 const tutorialSteps: Step[] = [
   {
-    text: 'Move the mouse in a clockwise circle to turn the wheel right. Keep going until it stops: that is full lock.',
-    textLinear: 'Slide the mouse to the right to turn the wheel right. Keep going until it stops: that is full lock.',
+    text: ({ touch, linear }) =>
+      touch
+        ? linear
+          ? 'Put a finger on the wheel and drag right to turn it right. Keep going until it stops: that is full lock.'
+          : 'Put a finger on the wheel rim and turn it clockwise, like a real wheel. Keep going, hand over hand, until it stops: that is full lock.'
+        : linear
+          ? 'Slide the mouse to the right to turn the wheel right. Keep going until it stops: that is full lock.'
+          : 'Move the mouse in a clockwise circle to turn the wheel right. Keep going until it stops: that is full lock.',
     done: (c) => c.wheelDeg >= c.lockDeg - 2,
   },
   {
-    text: 'Now circle anticlockwise to bring it back. Stop when the yellow marker is at the top.',
-    textLinear: 'Now slide left to bring it back. Stop when the yellow marker is at the top.',
+    text: ({ touch, linear }) =>
+      linear
+        ? `Now ${touch ? 'drag' : 'slide'} left to bring it back. Stop when the yellow marker is at the top.`
+        : `Now ${touch ? 'turn it' : 'circle'} anticlockwise to bring it back. Stop when the yellow marker is at the top.`,
     done: (c) => Math.abs(c.wheelDeg) < 12,
   },
   {
@@ -64,11 +70,11 @@ const tutorialSteps: Step[] = [
     done: (c) => c.wheelDeg <= -330,
   },
   {
-    text: 'Hold W to drive forwards. The yellow lines on the ground show where your wheels will go.',
+    text: ({ touch }) => `Hold ${touch ? 'the ▲ pedal' : 'W'} to drive forwards. The yellow lines on the ground show where your wheels will go.`,
     done: (c) => c.fwd > 6,
   },
   {
-    text: 'Hold S to reverse. In reverse the guides switch to show the path behind you.',
+    text: ({ touch }) => `Hold ${touch ? 'the ▼ pedal' : 'S'} to reverse. In reverse the guides switch to show the path behind you.`,
     done: (c) => c.rev > 4,
   },
   {
@@ -85,8 +91,14 @@ export const CHAPTERS: Chapter[] = [
         id: 'tutorial',
         title: 'Controls',
         objective: '',
-        brief: 'Your mouse is your hands on the steering wheel. Move it in circles to turn the wheel, just like the real thing.',
-        briefLinear: 'Your mouse turns the steering wheel. Slide it right to turn right and left to turn left.',
+        brief: ({ touch, linear }) =>
+          touch
+            ? linear
+              ? 'Drag across the steering wheel to turn it: right to turn right, left to turn left. The pedals on the right drive forwards and back.'
+              : 'The steering wheel on screen works like the real thing: put your fingers on the rim and turn it. The pedals on the right drive forwards and back.'
+            : linear
+              ? 'Your mouse turns the steering wheel. Slide it right to turn right and left to turn left.'
+              : 'Your mouse is your hands on the steering wheel. Move it in circles to turn the wheel, just like the real thing.',
         guides: 'on',
         difficulty: 0,
         generator: tutorialArea,
@@ -300,7 +312,7 @@ export const DIFFICULTIES = [
 export const FREE_DRIVE: Challenge = {
   id: 'free',
   title: 'Free drive',
-  objective: 'Drive anywhere. Press Esc for the menu.',
+  objective: 'Drive anywhere. Pause for the menu.',
   brief: 'An open car park to practise in at your own pace.',
   guides: 'optional',
   difficulty: 0,
@@ -312,7 +324,7 @@ export function practiceChallenge(type: PracticeType, d: number): Challenge {
     id: `practice-${type.id}`,
     title: type.title,
     objective: type.objective,
-    brief: 'A new random layout every time. Press G to toggle the guides.',
+    brief: ({ touch }) => `A new random layout every time. ${touch ? 'Tap the guides button' : 'Press G'} to toggle the guides.`,
     demo: type.demo,
     coach: 'call',
     guides: 'optional',

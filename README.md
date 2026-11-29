@@ -33,12 +33,15 @@ Stars: finish (1), with no contact (+1), within the move par (+1).
 | G | Toggle guides (where allowed) · H show me how (animated demo) · Q/E look in driver view |
 | Esc | Pause |
 
+**Touch (phones and tablets, portrait or landscape).** The on-screen steering wheel turns under your fingers: one circle of your finger is one turn of the wheel, as with the mouse, and two thumbs can turn it hand over hand (or drag across it in Slide mode). Hold the ▲ D / ▼ R pedals to drive. Pinch the scene to zoom; the round buttons on the right do pause, camera, guides, mirrors, cutaway and show me how. The game switches between mouse and touch layouts by whichever you last used.
+
 ## Code map
 
 | File | Purpose |
 | --- | --- |
 | `config.ts` | Vehicle presets: dimensions, steering ratio, lock |
-| `steering.ts` | Circular-mouse wheel input (pointer lock, virtual hand, dead zone, slip at lock) |
+| `steering.ts` | Wheel input: circular mouse (pointer lock, virtual hand, dead zone, slip at lock) and the touch wheel |
+| `controls.ts` | Active control scheme (mouse/touch, circles/slide) and scheme-dependent wording |
 | `vehicle.ts` | Kinematic bicycle model, Ackermann angles, body and tyre footprints |
 | `scenario.ts` | Scenario data model, seeded RNG, builder, rotate/mirror transform |
 | `generators.ts` | Random layout generators for each manoeuvre, scaled by difficulty and the player's car |

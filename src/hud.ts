@@ -2,8 +2,19 @@ import { CarSpec, lockDeg, rearOverhang } from './config';
 import { HAND_MAX } from './steering';
 import { DemoId, DemoPlayer } from './demos';
 import type { CoachView, MomentResult } from './coach';
+import { capture } from './controls';
 
 const SVG = 'http://www.w3.org/2000/svg';
+
+/** Touch toolbar: [command (key code), label, icon paths]. */
+const TOOLS: [string, string, string][] = [
+  ['Escape', 'Pause', '<path d="M9 6v12M15 6v12"/>'],
+  ['KeyC', 'Camera', '<rect x="3" y="7" width="12" height="10" rx="2"/><path d="M15 11l6-3v8l-6-3"/>'],
+  ['KeyG', 'Guides', '<path d="M7 21c0-8 2-13 6-18M17 21c0-8-1-13-4-18" stroke-dasharray="3 3"/>'],
+  ['KeyM', 'Mirrors', '<rect x="3" y="7" width="18" height="10" rx="5"/>'],
+  ['KeyV', 'Cutaway', '<path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>'],
+  ['KeyH', 'Show me how', '<path d="M9 9a3 3 0 1 1 4 2.8c-.7.3-1 1-1 1.7V15M12 19h.01"/>'],
+];
 const RAD = 180 / Math.PI;
 
 export interface HudState {
@@ -82,16 +93,68 @@ export class Hud {
   );
   private lock = 495;
   private toastTimer = 0;
+  /** Touch pedals: held pointer ids for each, and the drive input they give. */
+  private pedals = el('div', 'pedals');
+  private held = { fwd: new Set<number>(), rev: new Set<number>() };
+  private lastPedal = 0;
+  private toolbar = el('div', 'toolbar');
 
-  constructor(parent: HTMLElement) {
+  constructor(
+    parent: HTMLElement,
+    onCommand: (code: string) => void,
+  ) {
     this.objective.append(this.kicker, this.objText, this.stepDots, this.holdBar);
     const wheelCol = el('div', 'wheel-col');
     wheelCol.append(this.buildWheel(), this.turnsSvg, this.turnsText);
     this.turnsSvg.classList.add('turnbar');
     this.mini.classList.add('mini');
     this.cluster.append(this.mini, wheelCol, this.gear);
-    this.root.append(this.objective, this.coach, this.cluster, this.tips, this.toastEl, this.verdictEl, this.contact, this.keys);
+    this.root.append(this.objective, this.coach, this.cluster, this.pedals, this.toolbar, this.tips, this.toastEl, this.verdictEl, this.contact, this.keys);
     parent.append(this.root);
+    this.buildPedals();
+    for (const [code, label, icon] of TOOLS) {
+      const b = el('button', 'tool', `<svg viewBox="0 0 24 24">${icon}</svg>`);
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.addEventListener('click', () => onCommand(code));
+      this.toolbar.append(b);
+    }
+  }
+
+  /** The steering wheel graphic, which is also the touch wheel. */
+  get wheelEl(): SVGSVGElement {
+    return this.wheelRot.ownerSVGElement!;
+  }
+
+  setTouch(on: boolean): void {
+    this.root.classList.toggle('touch', on);
+  }
+
+  /** Touch pedals: +1 forward, -1 reverse (the most recently pressed wins), 0 none. */
+  get pedal(): number {
+    const f = this.held.fwd.size > 0;
+    const r = this.held.rev.size > 0;
+    return f && r ? this.lastPedal : f ? 1 : r ? -1 : 0;
+  }
+
+  private buildPedals(): void {
+    for (const [dir, set, label] of [
+      [1, this.held.fwd, '<b>▲</b>D'],
+      [-1, this.held.rev, '<b>▼</b>R'],
+    ] as const) {
+      const b = el('button', `pedal ${dir > 0 ? 'D' : 'R'}`, label);
+      b.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        capture(b, e.pointerId);
+        set.add(e.pointerId);
+        this.lastPedal = dir;
+      });
+      const up = (e: PointerEvent) => set.delete(e.pointerId);
+      b.addEventListener('pointerup', up);
+      b.addEventListener('pointercancel', up);
+      b.addEventListener('contextmenu', (e) => e.preventDefault());
+      this.pedals.append(b);
+    }
   }
 
   private buildWheel(): SVGSVGElement {
@@ -179,7 +242,9 @@ export class Hud {
 
   /** Reference-point card: what to watch for, and what to do when you see it. */
   setCoach(v: CoachView | null): void {
-    if (!v || v.mode === 'debrief') {
+    const shown = !!v && v.mode !== 'debrief';
+    this.root.classList.toggle('has-coach', shown);
+    if (!shown) {
       this.coach.style.display = 'none';
       return;
     }
@@ -201,18 +266,31 @@ export class Hud {
 
   /** Panels that should fade out when they cover something important. */
   occluders(): HTMLElement[] {
-    return [this.cluster, this.objective, this.keys, this.coach];
+    // Touch controls stay solid: they are being used.
+    return this.root.classList.contains('touch') ? [this.objective, this.coach] : [this.cluster, this.objective, this.keys, this.coach];
   }
 
   setVisible(v: boolean): void {
     this.root.style.display = v ? '' : 'none';
   }
 
+  /** Screen space (px) covered by HUD panels at the top and bottom, from the last layout(). */
+  insets = { top: 90, bottom: 230 };
+
   /** Layout-dependent tweaks; reads layout, so called at a low rate. */
   layout(): void {
+    // Screen space taken at the top and bottom, so the camera can centre the car in what's left.
+    const objBottom = this.objective.getBoundingClientRect().bottom;
+    // Bottom panels: controls, and the door mirrors when they're shown (hidden ones measure 0).
+    const panels = [this.cluster, this.pedals, ...this.root.querySelectorAll<HTMLElement>('.mirror')];
+    const ctrlTop = Math.min(...panels.map((e) => e.getBoundingClientRect().top || innerHeight));
+    // The coach card counts too when it sits under the objective (narrow screens).
+    const coachBottom = this.coach.style.display === 'none' ? 0 : this.coach.getBoundingClientRect().bottom;
+    const topEdge = innerWidth <= 760 ? Math.max(objBottom, coachBottom) : objBottom;
+    if (topEdge > 0) this.insets = { top: topEdge, bottom: innerHeight - ctrlTop };
     // On narrower screens the coach card sits just below the (possibly wrapped) objective pill.
     if (this.coach.style.display === 'none') return;
-    const top = innerWidth <= 1180 ? `${Math.round(this.objective.getBoundingClientRect().bottom + 10)}px` : '';
+    const top = innerWidth <= 1180 && objBottom > 0 ? `${Math.round(objBottom + 10)}px` : '';
     if (this.coach.style.top !== top) this.coach.style.top = top;
   }
 
@@ -241,6 +319,10 @@ export class Hud {
 
     this.gear.textContent = s.gear;
     this.gear.className = `gear ${s.gear}${s.moving ? ' moving' : ''}`;
+    this.pedals.dataset.gear = s.gear;
+    const p = this.pedal;
+    this.pedals.children[0].classList.toggle('on', p > 0);
+    this.pedals.children[1].classList.toggle('on', p < 0);
 
     this.holdBar.style.visibility = s.hold > 0 ? 'visible' : 'hidden';
     (this.holdBar.firstElementChild as HTMLElement).style.width = `${(s.hold * 100).toFixed(0)}%`;

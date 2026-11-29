@@ -3,6 +3,7 @@ import { ALL_CHALLENGES, CHAPTERS, Challenge, DIFFICULTIES, PRACTICE } from './c
 import { bestStars } from './progress';
 import { DemoPlayer } from './demos';
 import type { MomentResult } from './coach';
+import { controls, say } from './controls';
 
 export type MenuView = 'home' | 'learn' | 'practice' | 'garage';
 
@@ -84,8 +85,6 @@ export class Screens {
   private primary: Action | null = null;
   private vehicleId = CAR_PRESETS[0].id;
   view: MenuView = 'home';
-  /** Current steering mode, for wording and the toggle labels. */
-  linear = false;
 
   constructor(
     parent: HTMLElement,
@@ -161,9 +160,9 @@ export class Screens {
       lin
         ? '<svg viewBox="0 0 24 24"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg>'
         : '<svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-2.05-4.95M19 4v4h-4"/></svg>';
-    return `<button class="steer-toggle" ${act({ type: 'steerMode' })} title="How the mouse turns the wheel">
+    return `<button class="steer-toggle" ${act({ type: 'steerMode' })} title="How you turn the wheel">
       <small>Steering</small>
-      <span class="opts"><span class="${this.linear ? '' : 'sel'}">${icon(false)}Circles</span><span class="${this.linear ? 'sel' : ''}">${icon(true)}Slide</span></span>
+      <span class="opts"><span class="${controls.linear ? '' : 'sel'}">${icon(false)}${controls.touch ? 'Turn' : 'Circles'}</span><span class="${controls.linear ? 'sel' : ''}">${icon(true)}Slide</span></span>
     </button>`;
   }
 
@@ -181,7 +180,7 @@ export class Screens {
       `<div class="home">
         <div class="brand">
           <h1>Parking<br/>Simulator</h1>
-          <p>Steer with your mouse like a real wheel. Learn to park properly.</p>
+          <p>${controls.touch ? 'Turn the wheel with your fingers' : 'Steer with your mouse'} like a real wheel. Learn to park properly.</p>
         </div>
         <div class="tiles">
           <button class="tile hero" ${act(next ? { type: 'continue' } : { type: 'view', view: 'learn' })}>
@@ -287,11 +286,15 @@ export class Screens {
       `<div class="card brief">
         <div class="kicker">${esc(kicker)}</div>
         <h2>${esc(c.title)}</h2>
-        <p>${esc(this.linear && c.briefLinear ? c.briefLinear : c.brief)}</p>
+        <p>${esc(say(c.brief))}</p>
         ${c.demo ? '<div class="demo-slot"></div>' : ''}
         ${c.guides === 'off' ? '<div class="badges"><span class="badge off">No guides</span></div>' : ''}
-        <button class="primary big" ${act({ type: 'start' })}>Click to take the wheel</button>
-        <p class="hint">${this.linear ? 'Slide the mouse left / right to steer' : 'Mouse in circles to steer'} · W / S to drive · Esc to pause</p>
+        <button class="primary big" ${act({ type: 'start' })}>${controls.touch ? 'Take the wheel' : 'Click to take the wheel'}</button>
+        <p class="hint">${
+          controls.touch
+            ? `${controls.linear ? 'Drag across the wheel' : 'Turn the wheel'} to steer · hold ▲ / ▼ to drive · pinch to zoom`
+            : `${controls.linear ? 'Slide the mouse left / right' : 'Mouse in circles'} to steer · W / S to drive · scroll to zoom · Esc to pause`
+        }</p>
         <button class="linkbtn" ${act({ type: 'menu' })}>Back to menu</button>
       </div>`,
       { type: 'start' },
