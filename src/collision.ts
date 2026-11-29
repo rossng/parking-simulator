@@ -7,18 +7,30 @@ export interface OBB {
   angle: number;
 }
 
-/** Separating-axis test for two OBBs. */
-export function obbOverlap(a: OBB, b: OBB): boolean {
+/** An OBB with its axis direction (c, s) = (cos, sin) precomputed, for allocation-free tests. */
+export interface Box {
+  cx: number;
+  cy: number;
+  hx: number;
+  hy: number;
+  c: number;
+  s: number;
+}
+
+export const toBox = (o: OBB): Box => ({ cx: o.cx, cy: o.cy, hx: o.hx, hy: o.hy, c: Math.cos(o.angle), s: Math.sin(o.angle) });
+
+/** Separating-axis test for two boxes (the four candidate axes share two cosines). */
+export function boxOverlap(a: Box, b: Box): boolean {
   const dx = b.cx - a.cx;
   const dy = b.cy - a.cy;
-  const axes = [a.angle, a.angle + Math.PI / 2, b.angle, b.angle + Math.PI / 2];
-  for (const ang of axes) {
-    const nx = Math.cos(ang);
-    const ny = Math.sin(ang);
-    const dist = Math.abs(dx * nx + dy * ny);
-    if (dist > radius(a, nx, ny) + radius(b, nx, ny)) return false;
-  }
-  return true;
+  const C = Math.abs(a.c * b.c + a.s * b.s);
+  const S = Math.abs(a.s * b.c - a.c * b.s);
+  return !(
+    Math.abs(dx * a.c + dy * a.s) > a.hx + b.hx * C + b.hy * S ||
+    Math.abs(dy * a.c - dx * a.s) > a.hy + b.hx * S + b.hy * C ||
+    Math.abs(dx * b.c + dy * b.s) > b.hx + a.hx * C + a.hy * S ||
+    Math.abs(dy * b.c - dx * b.s) > b.hy + a.hx * S + a.hy * C
+  );
 }
 
 /** True if every corner of `inner` lies inside `outer`. */
@@ -38,12 +50,6 @@ export function obbInside(inner: OBB, outer: OBB): boolean {
     if (Math.abs(c * x + s * y) > outer.hx || Math.abs(-s * x + c * y) > outer.hy) return false;
   }
   return true;
-}
-
-function radius(o: OBB, nx: number, ny: number): number {
-  const c = Math.cos(o.angle);
-  const s = Math.sin(o.angle);
-  return o.hx * Math.abs(c * nx + s * ny) + o.hy * Math.abs(-s * nx + c * ny);
 }
 
 /** Separating-axis test for two convex polygons. */

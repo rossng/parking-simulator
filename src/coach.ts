@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { CarSpec, DEG, centreOffset, lockDeg, rearOverhang } from './config';
-import { obbInside, obbOverlap } from './collision';
+import { Box, boxOverlap, obbInside, toBox } from './collision';
 import { BEVEL, WindowId, cabin, mirrorX, windowQuads } from './footprint';
 import type { Frame, Refs, Scenario } from './scenario';
-import { Pose, advance, bodyOBB, wheelOBBs } from './vehicle';
+import { Pose, advance, bodyOBB } from './vehicle';
 
 /**
  * Reference-point coaching.
@@ -110,21 +110,55 @@ const ORD = ['', '1st', '2nd', '3rd', '4th', '5th'];
 
 // --- Solver -----------------------------------------------------------------
 /**
- * Fast, slightly conservative collision for the planner: boxes that cover a
- * car's bumpers, wheels and mirrors (so anything it approves really fits),
- * plus tyres vs kerbs.
+ * Fast, slightly conservative collision for the planner, taking a pose in
+ * the canonical frame: boxes that cover a car's bumpers, wheels and mirrors
+ * (so anything it approves really fits), plus tyres vs kerbs. Allocation
+ * free, since the planner calls it tens of thousands of times.
  */
 const PAD_X = BEVEL;
 const PAD_Y = 0.05;
-function makeBlocked(s: Scenario, spec: CarSpec, near: { x: number; y: number }, radius: number) {
+function makeBlocked(s: Scenario, spec: CarSpec, f: Frame, near: [number, number], radius: number): (p: Pose) => boolean {
   const obs = s.obstacles
-    .filter((o) => o.type !== 'cone' && Math.hypot(o.box.cx - near.x, o.box.cy - near.y) < radius + Math.hypot(o.box.hx, o.box.hy))
-    .map((o) => (o.type === 'car' ? { ...o, box: { ...o.box, hx: o.box.hx + PAD_X, hy: o.box.hy + PAD_Y } } : o));
-  return (p: Pose) => {
-    const b0 = bodyOBB(p, spec);
-    const body = { ...b0, hx: b0.hx + PAD_X, hy: b0.hy + PAD_Y };
-    const wheels = wheelOBBs(p, spec);
-    return obs.some((o) => (o.type === 'kerb' ? wheels.some((w) => obbOverlap(w, o.box)) : obbOverlap(body, o.box)));
+    .filter((o) => o.type !== 'cone' && Math.hypot(o.box.cx - near[0], o.box.cy - near[1]) < radius + Math.hypot(o.box.hx, o.box.hy))
+    .map((o) => {
+      const pad = o.type === 'car';
+      const box = toBox({ ...o.box, hx: o.box.hx + (pad ? PAD_X : 0), hy: o.box.hy + (pad ? PAD_Y : 0) });
+      return { kerb: o.type === 'kerb', box, r: Math.hypot(box.hx, box.hy) };
+    });
+  const body: Box = { cx: 0, cy: 0, hx: spec.length / 2 + PAD_X, hy: spec.width / 2 + PAD_Y, c: 1, s: 0 };
+  const wheel: Box = { cx: 0, cy: 0, hx: spec.wheelRadius * 0.8, hy: spec.wheelWidth / 2, c: 1, s: 0 };
+  const bodyR = Math.hypot(body.hx, body.hy);
+  const co = centreOffset(spec);
+  const t = spec.track / 2;
+  const wheels = [0, t, 0, -t, spec.wheelbase, t, spec.wheelbase, -t];
+  const fc = Math.cos(f.heading);
+  const fs = Math.sin(f.heading);
+  const m = f.mirror ? -1 : 1;
+  return (p) => {
+    const y = m * p.y;
+    const x = f.x + fc * p.x - fs * y;
+    const yy = f.y + fs * p.x + fc * y;
+    const c = Math.cos(f.heading + m * p.heading);
+    const sn = Math.sin(f.heading + m * p.heading);
+    body.cx = x + c * co;
+    body.cy = yy + sn * co;
+    body.c = wheel.c = c;
+    body.s = wheel.s = sn;
+    for (const o of obs) {
+      const dx = o.box.cx - body.cx;
+      const dy = o.box.cy - body.cy;
+      if (dx * dx + dy * dy > (o.r + bodyR) ** 2) continue;
+      if (!o.kerb) {
+        if (boxOverlap(body, o.box)) return true;
+        continue;
+      }
+      for (let i = 0; i < 8; i += 2) {
+        wheel.cx = x + c * wheels[i] - sn * wheels[i + 1];
+        wheel.cy = yy + sn * wheels[i] + c * wheels[i + 1];
+        if (boxOverlap(wheel, o.box)) return true;
+      }
+    }
+    return false;
   };
 }
 
@@ -136,6 +170,20 @@ function inTarget(s: Scenario, p: Pose, spec: CarSpec, slack = 0): boolean {
   return obbInside(bodyOBB(p, spec), box) && dh <= (t.headingTol * 180) / Math.PI + slack * 10;
 }
 
+/**
+ * Drive from `p` in steps of `ds` (signed) with steer angle `delta`, for at
+ * most `max` metres. Calls `visit(pose, distance)` after each step; stops
+ * when it returns true (returning that pose), or on a collision (null).
+ */
+function drive(p: Pose, ds: number, delta: number, wheelbase: number, max: number, blocked: (p: Pose) => boolean, visit: (q: Pose, d: number) => boolean | void): Pose | null {
+  for (let d = Math.abs(ds); d <= max + 1e-9; d += Math.abs(ds)) {
+    p = advance(p, ds, delta, wheelbase);
+    if (blocked(p)) return null;
+    if (visit(p, d)) return p;
+  }
+  return null;
+}
+
 interface ParallelPlan {
   lockX: number; // rear-axle x when going to full lock towards the kerb
   lockTol: number;
@@ -144,50 +192,55 @@ interface ParallelPlan {
   cornerTol: number;
 }
 
+const range = (from: number, to: number, step: number) => Array.from({ length: Math.round((to - from) / step) + 1 }, (_, i) => from + i * step);
+const A_GRID = range(0, 3, 0.2); // straight back before locking, m
+const H_GRID = range(25, 55, 5); // angle to straighten at, deg
+const ST_GRID = range(0, 2, 0.25); // straight back at that angle, m
+
+/**
+ * Sample poses along one drive at a grid of thresholds: out[i] is the first
+ * pose whose progress reaches grid[i] (null if blocked before reaching it).
+ */
+function sample(start: Pose, grid: number[], progress: (q: Pose, d: number) => number, run: (visit: (q: Pose, d: number) => boolean) => void): (Pose | null)[] {
+  const out: (Pose | null)[] = grid.map((g) => (g <= 0 ? start : null));
+  let i = out.findIndex((x) => x === null);
+  if (i >= 0) run((q, d) => {
+    while (i < grid.length && progress(q, d) >= grid[i] - 1e-6) out[i++] = q;
+    return i >= grid.length;
+  });
+  return out;
+}
+
 /**
  * Plan a textbook parallel park (straight back, lock in, straighten, lock
  * out) for this car and gap. Chooses the middle of the feasible window, so
- * the tolerance reflects how forgiving the gap really is.
+ * the tolerance reflects how forgiving the gap really is. Each leg is driven
+ * once and sampled, so shared prefixes aren't re-simulated.
  */
 export function planParallel(s: Scenario, r: Extract<Refs, { kind: 'parallel' }>, spec: CarSpec, slack = 0): ParallelPlan | null {
   const f = r.frame;
-  const L = (spec.maxRoadWheelAngleDeg * DEG);
+  const L = spec.maxRoadWheelAngleDeg * DEG;
+  const wb = spec.wheelbase;
   const start: Pose = { x: r.leadRearX + rearOverhang(spec), y: r.laneY, heading: 0 };
-  const worldNear = fromCanon(f, r.leadRearX - 2, r.laneY / 2);
-  const blocked = makeBlocked(s, spec, { x: worldNear[0], y: worldNear[1] }, 14);
-  const ds = 0.06;
-  const run = (p: Pose, delta: number, dir: number, until: (q: Pose) => boolean, max: number): Pose | null => {
-    let d = 0;
-    while (d < max) {
-      const n = advance(p, dir * ds, delta, spec.wheelbase);
-      if (blocked(poseFromCanon(f, n))) return null;
-      p = n;
-      d += ds;
-      if (until(p)) return p;
-    }
-    return null;
-  };
-  type Hit = { a: number; h: number; st: number; cornerX: number };
+  const blocked = makeBlocked(s, spec, f, fromCanon(f, r.leadRearX - 2, r.laneY / 2), 14);
+  const ds = -0.06;
+  type Hit = { a: number; h: number; cornerX: number };
   const hits: Hit[] = [];
-  for (let h = 25; h <= 55; h += 5) {
-    for (let a = 0; a <= 3.2; a += 0.2) {
-      let p: Pose | null = a > 0 ? run(start, 0, -1, (q) => start.x - q.x >= a - 1e-6, a + 0.1) : start;
-      if (!p) continue;
-      p = run(p, L, -1, (q) => wrapDeg(q.heading) <= -h, 12);
-      if (!p) continue;
-      for (let st = 0; st <= 2.2; st += 0.25) {
-        let q: Pose | null = p;
-        if (st > 0) {
-          let k = 0;
-          q = run(p, 0, -1, () => (k += ds) >= st, st + 0.1);
-        }
+  const backs = sample(start, A_GRID, (_, d) => d, (v) => drive(start, ds, 0, wb, 3.1, blocked, v));
+  backs.forEach((pa, ai) => {
+    if (!pa) return;
+    const turns = sample(pa, H_GRID, (q) => -wrapDeg(q.heading), (v) => drive(pa, ds, L, wb, 12, blocked, v));
+    turns.forEach((ph, hi) => {
+      if (!ph) return;
+      const straights = sample(ph, ST_GRID, (_, d) => d, (v) => drive(ph, ds, 0, wb, 2.1, blocked, v));
+      for (const q of straights) {
         if (!q) continue;
-        const cornerX = at(q, spec.wheelbase + spec.frontOverhang, spec.width / 2)[0];
-        const end = run(q, -L, -1, (z) => wrapDeg(z.heading) >= 0, 12);
-        if (end && inTarget(s, poseFromCanon(f, end), spec, slack)) hits.push({ a, h, st, cornerX });
+        const end = drive(q, ds, -L, wb, 12, blocked, (z) => wrapDeg(z.heading) >= 0);
+        if (end && inTarget(s, poseFromCanon(f, end), spec, slack))
+          hits.push({ a: A_GRID[ai], h: H_GRID[hi], cornerX: at(q, wb + spec.frontOverhang, spec.width / 2)[0] });
       }
-    }
-  }
+    });
+  });
   if (!hits.length) return slack ? null : planParallel(s, r, spec, 0.6);
   // Most forgiving angle, then the middle of its feasible windows.
   const byH = new Map<number, Hit[]>();
@@ -196,8 +249,7 @@ export function planParallel(s: Scenario, r: Extract<Refs, { kind: 'parallel' }>
   const as = hs.map((x) => x.a);
   const aMid = (Math.min(...as) + Math.max(...as)) / 2;
   const nearestA = hs.reduce((best, x) => (Math.abs(x.a - aMid) < Math.abs(best.a - aMid) ? x : best)).a;
-  const atA = hs.filter((x) => x.a === nearestA);
-  const cs = atA.map((x) => x.cornerX);
+  const cs = hs.filter((x) => x.a === nearestA).map((x) => x.cornerX);
   return {
     lockX: start.x - nearestA,
     lockTol: Math.max(0.2, Math.min(0.6, (Math.max(...as) - Math.min(...as)) / 2)),
@@ -286,32 +338,17 @@ function parallelMoments(s: Scenario, r: Extract<Refs, { kind: 'parallel' }>, sp
  * full-lock reverse swing gets this car cleanly into the bay, driving past
  * on line `y`. Returns the middle of the widest window.
  */
-function planBay(s: Scenario, r: Extract<Refs, { kind: 'bay' }>, spec: CarSpec, y: number): { x: number; tol: number } | null {
-  const f = r.frame;
+function planBay(s: Scenario, r: Extract<Refs, { kind: 'bay' }>, spec: CarSpec, y: number, blocked: (p: Pose) => boolean): { x: number; tol: number } | null {
   const R = spec.wheelbase / Math.tan(spec.maxRoadWheelAngleDeg * DEG);
   const L = spec.maxRoadWheelAngleDeg * DEG;
-  const [nx, ny] = fromCanon(f, r.bayCx, 0);
-  const blocked = makeBlocked(s, spec, { x: nx, y: ny }, 16);
-  const ds = 0.08;
   const ok: number[] = [];
   for (let x = r.bayCx + R - 2.4; x <= r.bayCx + R + 2.4; x += 0.1) {
-    let p: Pose = { x, y, heading: 0 };
-    if (blocked(poseFromCanon(f, p))) continue;
-    let good = false;
-    let d = 0;
-    let turning = true;
-    while (d < 16) {
-      const n = advance(p, -ds, turning ? L : 0, spec.wheelbase);
-      if (blocked(poseFromCanon(f, n))) break;
-      p = n;
-      d += ds;
-      if (turning && wrapDeg(p.heading) <= -89) turning = false;
-      if (!turning && inTarget(s, poseFromCanon(f, p), spec)) {
-        good = true;
-        break;
-      }
-    }
-    if (good) ok.push(x);
+    const p: Pose = { x, y, heading: 0 };
+    if (blocked(p)) continue;
+    // Swing in at full lock until square to the bay, then straight back until parked.
+    const square = drive(p, -0.08, L, spec.wheelbase, 16, blocked, (q) => wrapDeg(q.heading) <= -89);
+    const parked = (q: Pose) => inTarget(s, poseFromCanon(r.frame, q), spec);
+    if (square && (parked(square) || drive(square, -0.08, 0, spec.wheelbase, 16, blocked, parked))) ok.push(x);
   }
   if (!ok.length) return null;
   // Widest contiguous run.
@@ -334,6 +371,14 @@ function bayMoments(s: Scenario, r: Extract<Refs, { kind: 'bay' }>, spec: CarSpe
   const side = r.frame.mirror ? 'right' : 'left';
   let plannedY = NaN;
   let lineX = firstLine;
+  const blocked = makeBlocked(s, spec, r.frame, fromCanon(r.frame, r.bayCx, 0), 16);
+  // Plans for the line you're driving past on, cached to the nearest 10 cm.
+  const plans = new Map<number, ReturnType<typeof planBay>>();
+  const planFor = (y: number) => {
+    const k = Math.round(y * 10);
+    if (!plans.has(k)) plans.set(k, planBay(s, r, spec, k / 10, blocked));
+    return plans.get(k)!;
+  };
 
   const first: Moment = {
     cue: '',
@@ -350,7 +395,7 @@ function bayMoments(s: Scenario, r: Extract<Refs, { kind: 'bay' }>, spec: CarSpe
     replan: (c) => {
       if (Math.abs(c.y - plannedY) < 0.3) return;
       plannedY = c.y;
-      const plan = planBay(s, r, spec, c.y);
+      const plan = planFor(c.y);
       // Fallback: the geometric ideal (pivot one turning radius past the bay centre).
       const pivot = plan?.x ?? r.bayCx + R;
       first.ideal = pivot + mx;
